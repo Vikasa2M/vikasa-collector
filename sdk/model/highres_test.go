@@ -21,7 +21,12 @@ func TestHighResClass(t *testing.T) {
 		{116, 0, HighResUnmapped, "hr-unmapped"}, // preempt 0 is no preempt
 		{20, 4, HighResPreemption, "hr-preemption"},
 		{20, 41, HighResUnmapped, "hr-unmapped"}, // nor is phase 41
-		{150, 1, HighResUnmapped, "hr-unmapped"},
+		{150, 5, HighResCoordination, "hr-coordination"},
+		{150, 8, HighResUnmapped, "hr-unmapped"},
+		{131, 254, HighResCoordination, "hr-coordination"},
+		{139, 22, HighResCoordination, "hr-coordination"},
+		{50, 0, HighResUnmapped, "hr-unmapped"},
+		{13, 2, HighResUnmapped, "hr-unmapped"},   // Indiana 13, extension gap-out: the pinned catalog names it, nothing routes it yet
 		{305, 20, HighResUnmapped, "hr-unmapped"}, // a vendor code above 255
 	} {
 		e := HighResEvent{Code: tc.code, Param: tc.param}

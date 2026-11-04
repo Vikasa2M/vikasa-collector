@@ -172,7 +172,6 @@ var unmapped = map[string]unmappedReason{
 	"openits.zone-occupancy.zone-occupancy-changed.v1": owedNeedsADeviceFact,
 	// signal-control
 	"openits.signal-control.controller-fault-event.v1":      signalControlNotAssessed,
-	"openits.signal-control.coordination-change.v1":         signalControlNotAssessed,
 	"openits.signal-control.tsam-mode-changed.v1":           signalControlNotAssessed,
 	"openits.signal-control.tsam-recommendation-applied.v1": signalControlNotAssessed,
 	"openits.signal-control.tsp-event.v1":                   signalControlNotAssessed,
