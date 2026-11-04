@@ -151,3 +151,16 @@ devices:
         gate_estop: 182
       plc:
         cabinet_id: 1
+
+  # A Q-Free MaxTime controller read through its JSON MIB API (HTTP), not
+  # SNMP. The credentials make this file a secret (ADR 0022).
+  # - id: asc-maxtime-bench
+  #   vendor: maxtime
+  #   device_kind: asc
+  #   poll_interval: 5s
+  #   connection:
+  #     http:
+  #       base_url: http://10.0.0.20/maxtime # path = MIB API prefix (/maxtime-cv on the CV build)
+  #       auth: basic # basic | maxprofile; required with username/password
+  #       username: admin
+  #       password: change-me
