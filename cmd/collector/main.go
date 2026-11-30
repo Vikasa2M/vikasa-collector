@@ -14,6 +14,9 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+	// The binary carries the IANA zone database, so asclog's required
+	// timezone resolves on a host or container without /usr/share/zoneinfo.
+	_ "time/tzdata"
 
 	"github.com/Vikasa2M/vikasa-collector/internal/app"
 	"github.com/Vikasa2M/vikasa-collector/internal/config"
