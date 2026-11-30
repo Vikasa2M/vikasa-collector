@@ -151,8 +151,8 @@ func TestFaultBitsAndStatesThatAreNotFaults(t *testing.T) {
 	o[mibAlarms1] = rows{"1": "84"}
 	// Alarms2: low battery (bit1) + external start (bit3, a state).
 	o[mibAlarms2] = rows{"1": "10"}
-	// Detector 3 and detector 10 failed.
-	o[mibDetectorAlarms] = rows{"1": "4", "2": "2"}
+	// Detector 3 no activity, detector 10 max presence.
+	o[mibDetectorAlarms] = rows{"1": "0", "3": "1", "10": "2"}
 	f, _ := read(t, o).Facet(model.KindFaultSet)
 	var ids []string
 	for _, x := range f.(model.FaultSet).Faults {
@@ -162,6 +162,65 @@ func TestFaultBitsAndStatesThatAreNotFaults(t *testing.T) {
 	if diff := cmp.Diff(want, ids); diff != "" {
 		t.Errorf("fault ids (-want +got):\n%s", diff)
 	}
+}
+
+// DtAlrms rows are detectors, not groups of 8: the lab controller's
+// detector 125 No Activity alarm (row 125, bit 0) was once reported as
+// detector-993-fault. Each set bit is named; reserved bits 5 and 6 alone
+// are not a fault.
+func TestDetectorAlarmsAreOneRowPerDetector(t *testing.T) {
+	o := healthy()
+	o[mibShortAlarms] = rows{"1": "32"} // bit5 detector fault
+	o[mibDetectorAlarms] = rows{"1": "0", "2": "96", "7": "6", "125": "1"}
+	f, _ := read(t, o).Facet(model.KindFaultSet)
+	var got []model.Fault
+	for _, x := range f.(model.FaultSet).Faults {
+		x.FirstObserved = time.Time{}
+		got = append(got, x)
+	}
+	want := []model.Fault{
+		{ID: "detector-7-fault", Severity: model.SeverityMinor, Category: model.CategoryDetector, Description: "Vehicle detector 7 fault: max presence, erratic output"},
+		{ID: "detector-125-fault", Severity: model.SeverityMinor, Category: model.CategoryDetector, Description: "Vehicle detector 125 fault: no activity"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("faults (-want +got):\n%s", diff)
+	}
+}
+
+// The recorded 2.15.1 answer has one DtAlrms row per detector, keys 1-128.
+// A per-group table on the same controller would have 16.
+func TestRecordedDetectorAlarmsTableIsPerDetector(t *testing.T) {
+	s := httpapitest.LoadFixture(t, "testdata/asc-lab-callphase.json")
+	resp, ok := s.Responses[batchKey]
+	if !ok {
+		t.Fatalf("fixture has no exchange for today's batch request %q", batchKey)
+	}
+	var objs []struct {
+		Name string `json:"name"`
+		Data rows   `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body, &objs); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if o.Name != mibDetectorAlarms {
+			continue
+		}
+		tbl, err := o.Data.table(mibDetectorAlarms)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for det := uint32(1); det <= 128; det++ {
+			if _, ok := tbl[det]; !ok {
+				t.Errorf("DtAlrms has no row %d", det)
+			}
+		}
+		if len(tbl) != 128 {
+			t.Errorf("DtAlrms rows = %d, want 128", len(tbl))
+		}
+		return
+	}
+	t.Fatal("recorded poll has no DtAlrms")
 }
 
 func TestDetectorSummaryBitOnlyWithoutPerDetectorTable(t *testing.T) {
@@ -184,7 +243,7 @@ func TestDetectorSummaryBitOnlyWithoutPerDetectorTable(t *testing.T) {
 func TestDetectorAlarmsGoingUnansweredIsFaultSetFacetError(t *testing.T) {
 	o := healthy()
 	o[mibShortAlarms] = rows{"1": "32"}
-	o[mibDetectorAlarms] = rows{"1": "4", "2": "0"}
+	o[mibDetectorAlarms] = rows{"1": "0", "3": "1"}
 	s := &httpapitest.Static{}
 	s.Set(batchKey, 200, answer(t, o))
 	a := newASC(s)

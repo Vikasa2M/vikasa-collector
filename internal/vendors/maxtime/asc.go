@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -28,7 +29,7 @@ const (
 	mibShortAlarms    = "SAlarms"                // shortAlarmStatus
 	mibAlarms1        = "Alarms1"                // unitAlarmStatus1
 	mibAlarms2        = "Alarms2"                // unitAlarmStatus2
-	mibDetectorAlarms = "DtAlrms"                // vehicleDetectorStatusGroupAlarms, one row per group of 8
+	mibDetectorAlarms = "DtAlrms"                // vehicleDetectorAlarms, one row per detector
 	mibVolume         = "Volume"                 // detectorVolume: the last completed period's count, uncapped
 	mibOccupancy      = "Occupanc"               // detectorOccupancy: 0-200 half-percent, 210-255 detector faults
 	mibPeriodSequence = "VOccSeq"                // volumeOccupancySequence: changes when a period completes
@@ -208,6 +209,37 @@ var (
 
 const shortAlarmDetectorFault = 5
 
+// DtAlrms is NTCIP 1202 vehicleDetectorAlarms: the row index is the
+// detector number and the value is that detector's alarm bitmap. It is not
+// the per-group table (vehicleDetectorStatusGroupAlarms, one bit per
+// detector in groups of 8). Firmware 2.15.1 answers 128 rows, keys 1-128,
+// for a 128-detector controller (asc-lab-callphase.json); read as groups,
+// detector 125's No Activity bit was reported as detector 993.
+var detectorAlarmBits = []struct {
+	bit  uint
+	name string
+}{
+	{0, "no activity"},
+	{1, "max presence"},
+	{2, "erratic output"},
+	{3, "communications fault"},
+	{4, "configuration fault"},
+	{7, "other fault"},
+}
+
+// detectorAlarmCauses names the alarm bits set in one detector's
+// vehicleDetectorAlarms value, or returns "" when none is. Reserved bits 5
+// and 6 are not faults.
+func detectorAlarmCauses(v int64) string {
+	var causes []string
+	for _, b := range detectorAlarmBits {
+		if v&(1<<b.bit) != 0 {
+			causes = append(causes, b.name)
+		}
+	}
+	return strings.Join(causes, ", ")
+}
+
 func readFaultSet(snap *model.Snapshot, got map[string]rows, answered *atomic.Bool) {
 	fail := func(msg string) {
 		snap.Errors = append(snap.Errors, model.FacetError{Kind: model.KindFaultSet, Err: msg})
@@ -237,7 +269,7 @@ func readFaultSet(snap *model.Snapshot, got map[string]rows, answered *atomic.Bo
 	}
 
 	// Detector faults: one per failed detector when the controller answers
-	// the per-group alarm table, else the summary bit. Either way a detector
+	// the per-detector alarm table, else the summary bit. Either way a detector
 	// fault is raised exactly once per detector, never both forms.
 	perDetector := false
 	r, ok := got[mibDetectorAlarms]
@@ -248,22 +280,19 @@ func readFaultSet(snap *model.Snapshot, got map[string]rows, answered *atomic.Bo
 		return
 	}
 	if ok {
-		groups, err := r.table(mibDetectorAlarms)
+		alarms, err := r.table(mibDetectorAlarms)
 		if err != nil {
 			fail(err.Error())
 			return
 		}
 		perDetector = true
 		answered.Store(true)
-		for _, g := range slices.Sorted(maps.Keys(groups)) {
-			for b := range uint32(8) {
-				if groups[g]&(1<<b) != 0 {
-					det := (g-1)*8 + b + 1
-					fs.Faults = append(fs.Faults, model.Fault{
-						ID: fmt.Sprintf("detector-%d-fault", det), Severity: model.SeverityMinor,
-						Category: model.CategoryDetector, Description: fmt.Sprintf("Vehicle detector %d fault", det),
-					})
-				}
+		for _, det := range slices.Sorted(maps.Keys(alarms)) {
+			if causes := detectorAlarmCauses(alarms[det]); causes != "" {
+				fs.Faults = append(fs.Faults, model.Fault{
+					ID: fmt.Sprintf("detector-%d-fault", det), Severity: model.SeverityMinor,
+					Category: model.CategoryDetector, Description: fmt.Sprintf("Vehicle detector %d fault: %s", det, causes),
+				})
 			}
 		}
 	}
