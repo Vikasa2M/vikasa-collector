@@ -286,7 +286,17 @@ func (e *emitter) modeChanged(b model.Base, kind, prior, current string) *common
 // rather than the occurrence, and so must not feed the deterministic ce-id.
 var producerAssigned = []string{"sequence", "sequence_epoch", "observed_by"}
 
-// identityBytes marshals msg with the producer-assigned leaves cleared.
+// collectorJoined names leaves the collector joins from other state at
+// encode time rather than reads from the occurrence, cleared at every depth
+// (detector-transition's own, and each detector-report detector's).
+// phase-served is the detector's call-phase assignment as last polled: a
+// replay after a crash can encode the same log row or period before that
+// poll has run, without it, and must still get the same ce-id or the
+// consumer sees the occurrence twice.
+var collectorJoined = []string{"phase_served"}
+
+// identityBytes marshals msg with the producer-assigned and collector-joined
+// leaves cleared.
 //
 // Done generically via protoreflect rather than as a per-message type switch.
 // That is a deliberate exception to this package's no-reflection rule, which
@@ -303,5 +313,34 @@ func identityBytes(msg proto.Message) ([]byte, error) {
 			clone.ProtoReflect().Clear(fd)
 		}
 	}
+	clearJoined(clone.ProtoReflect())
 	return proto.MarshalOptions{Deterministic: true}.Marshal(clone)
+}
+
+// clearJoined clears the collectorJoined leaves of m and of every message
+// nested in it.
+func clearJoined(m protoreflect.Message) {
+	fields := m.Descriptor().Fields()
+	for _, name := range collectorJoined {
+		if fd := fields.ByName(protoreflect.Name(name)); fd != nil {
+			m.Clear(fd)
+		}
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsList() && fd.Message() != nil:
+			l := v.List()
+			for i := range l.Len() {
+				clearJoined(l.Get(i).Message())
+			}
+		case fd.IsMap() && fd.MapValue().Message() != nil:
+			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+				clearJoined(mv.Message())
+				return true
+			})
+		case fd.Message() != nil && !fd.IsList() && !fd.IsMap():
+			clearJoined(v.Message())
+		}
+		return true
+	})
 }

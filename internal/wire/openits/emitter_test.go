@@ -771,6 +771,45 @@ func TestEncode_IdentityExcludesProducerAssignedLeaves(t *testing.T) {
 	}
 }
 
+// phase-served is joined from the last call-phase poll, which a replay
+// after a crash may not have yet: the same log row or detector period
+// must keep its ce-id with it or without it.
+func TestEncode_IdentityExcludesPhaseServed(t *testing.T) {
+	em := New("cabinet-poller-1", testEpoch)
+	same := func(name string, with, without model.Event) {
+		t.Helper()
+		a, okA, errA := em.Encode(with)
+		b, okB, errB := em.Encode(without)
+		if !okA || !okB || errA != nil || errB != nil {
+			t.Fatalf("%s: encode ok=%v,%v err=%v,%v", name, okA, okB, errA, errB)
+		}
+		if string(a.Data) == string(b.Data) {
+			t.Fatalf("%s: precondition: phase-served must reach the payload", name)
+		}
+		if string(a.Identity) != string(b.Identity) {
+			t.Errorf("%s: identity differs with and without phase-served:\n %x\n %x", name, a.Identity, b.Identity)
+		}
+	}
+	at := time.Date(2026, 9, 8, 14, 0, 0, 0, time.UTC)
+	hr := func(phase uint8) model.Event {
+		return model.HighResEvent{Base: model.Base{DeviceID: "asc-1", DeviceKind: "asc", OccurredAt: at}, Code: 82, Param: 31, PhaseServed: phase}
+	}
+	same("detector-transition", hr(8), hr(0))
+	report := func(phase uint8) model.Event {
+		return model.DetectorReport{Base: base("asc-1", "asc"), IntervalStart: at.Add(-time.Minute), IntervalDuration: time.Minute,
+			Readings: []model.DetectorReading{{Channel: 3, VolumeDelta: 17, OccupancyTenths: 40, PhaseServed: phase}}}
+	}
+	same("detector-report", report(2), report(0))
+
+	// Still sensitive to the occurrence itself: another detector is
+	// another row.
+	a, _, _ := em.Encode(hr(8))
+	b, _, _ := em.Encode(model.HighResEvent{Base: model.Base{DeviceID: "asc-1", DeviceKind: "asc", OccurredAt: at}, Code: 82, Param: 30, PhaseServed: 8})
+	if string(a.Identity) == string(b.Identity) {
+		t.Error("detector 31 and detector 30 produced the same identity")
+	}
+}
+
 func TestEncode_IdentityIsSensitiveToRealChanges(t *testing.T) {
 	// The flip side: clearing bookkeeping must not blur genuinely different
 	// events into one id.

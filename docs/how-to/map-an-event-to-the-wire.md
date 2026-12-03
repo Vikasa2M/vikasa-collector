@@ -42,7 +42,7 @@ is the only type implementing `wire.Emitter`
    read from the catalog is covered where step 4 below links it).
 4. **Returns `wire.Encoded`** (`internal/wire/emitter.go`): `Data` (what
    ships) and `Identity` (`Data` with producer-assigned leaves like
-   `sequence` cleared — what `internal/cloudevents`' `ce-id` derivation
+   `sequence`, and collector-joined ones like `phase-served`, cleared — what `internal/cloudevents`' `ce-id` derivation
    hashes). Only the emitter can compute `Identity`, since only
    `internal/wire` knows the payload's shape.
 
