@@ -175,23 +175,18 @@ func (l *ascLog) read(ctx context.Context, after []byte) ([]model.LogEvent, []by
 }
 
 // newerThan is the rows the cursor has not seen, oldest first. Normally that
-// is every ID above the cursor's. If the log holds rows but none reaches the
-// cursor's ID, the controller has renumbered — a reboot or a cleared log —
-// and the rows logged after the cursor's instant are the new ones.
+// is every ID above the cursor's. If the controller has renumbered — a
+// reboot or a cleared log — the rows logged after the cursor's instant are
+// the new ones. Renumbering shows two ways: no row reaches the cursor's ID
+// (the new IDs are still below it), or rows at or below it were logged after
+// it (the new IDs have climbed past it; taking IDs above the cursor's would
+// skip every row up to it).
 func newerThan(rows []logRow, cur logCursor) []logRow {
 	if len(rows) == 0 {
 		return nil
 	}
-	if rows[len(rows)-1].id >= cur.ID {
-		i, _ := slices.BinarySearchFunc(rows, cur.ID+1, func(r logRow, id uint64) int {
-			switch {
-			case r.id < id:
-				return -1
-			case r.id > id:
-				return 1
-			}
-			return 0
-		})
+	if rows[len(rows)-1].id >= cur.ID && !renumbered(rows, cur) {
+		i, _ := slices.BinarySearchFunc(rows, cur.ID+1, byID)
 		return rows[i:]
 	}
 	var out []logRow
@@ -201,6 +196,46 @@ func newerThan(rows []logRow, cur logCursor) []logRow {
 		}
 	}
 	return out
+}
+
+// zoneStepSlack is how far parseLogTime can misplace a row: in the repeated
+// hour of a DST fall-back the wall time is ambiguous, so a row logged later
+// can parse up to an hour earlier than one logged before it.
+const zoneStepSlack = time.Hour
+
+// renumbered reports whether rows at or below the cursor's ID were logged
+// after the cursor's row. rows is sorted by ID. When the log still holds the
+// cursor's own row, the test is exact: the same row parses to the same
+// instant, so a different instant under that ID is a different row. When it
+// does not (the row was filtered out of the response), a lower-ID row must
+// be later than the cursor by more than zoneStepSlack, so the fall-back hour
+// cannot pass for a reboot; a reboot within that hour of the cursor whose
+// cursor row is also missing is not detected. A cursor with no instant has
+// nothing to compare.
+func renumbered(rows []logRow, cur logCursor) bool {
+	if cur.At.IsZero() {
+		return false
+	}
+	i, found := slices.BinarySearchFunc(rows, cur.ID, byID)
+	if found {
+		return !rows[i].at.Equal(cur.At)
+	}
+	for _, r := range rows[:i] {
+		if r.at.After(cur.At.Add(zoneStepSlack)) {
+			return true
+		}
+	}
+	return false
+}
+
+func byID(r logRow, id uint64) int {
+	switch {
+	case r.id < id:
+		return -1
+	case r.id > id:
+		return 1
+	}
+	return 0
 }
 
 // sinceFor formats the cursor's instant as the controller's wall clock.

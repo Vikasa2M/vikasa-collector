@@ -150,6 +150,93 @@ func TestLogResyncsAfterRenumbering(t *testing.T) {
 	}
 }
 
+// logXML is a log answer from rows of id, controller wall time, code.
+func logXML(rows ...string) string {
+	var b strings.Builder
+	b.WriteString("<EventResponses><EventResponse>")
+	for i := 0; i+2 < len(rows); i += 3 {
+		fmt.Fprintf(&b, `<Event ID="%s" TimeStamp="%s" EventTypeID="%s" Parameter="2"/>`, rows[i], rows[i+1], rows[i+2])
+	}
+	b.WriteString("</EventResponse></EventResponses>")
+	return b.String()
+}
+
+func readLog(t *testing.T, body string, cur logCursor) ([]model.LogEvent, logCursor) {
+	t.Helper()
+	s := &httpapitest.Static{}
+	s.Set("GET "+defaultLogPath, http.StatusOK, body)
+	evs, next, err := newLog(s, false, fixedNow()).read(t.Context(), cursor(t, cur.ID, cur.At))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs, decodeCursor(t, next)
+}
+
+func wall(t *testing.T, raw string) time.Time {
+	t.Helper()
+	at, err := parseLogTime(raw, newYork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// A reboot renumbers from 1, and by the next read the new IDs have passed
+// the cursor's. The row under the cursor's ID is a different row, logged
+// after it: every row since the cursor's instant is new, not only those
+// above its ID.
+func TestLogResyncsWhenRenumberedPastTheCursor(t *testing.T) {
+	cur := logCursor{ID: 2, At: wall(t, "09-08-2026 10:00:00.0")}
+	evs, next := readLog(t, logXML(
+		"1", "09-08-2026 10:05:00.0", "1",
+		"2", "09-08-2026 10:05:00.1", "8",
+		"3", "09-08-2026 10:05:00.2", "10",
+	), cur)
+	if len(evs) != 3 {
+		t.Fatalf("got %d events, want all 3 rows logged since the reboot", len(evs))
+	}
+	if next.ID != 3 {
+		t.Errorf("cursor id = %d, want 3", next.ID)
+	}
+}
+
+// The new IDs are still below the cursor's: no row reaches it.
+func TestLogResyncsWhenRenumberedBelowTheCursor(t *testing.T) {
+	cur := logCursor{ID: 500, At: wall(t, "09-08-2026 10:00:00.0")}
+	evs, next := readLog(t, logXML(
+		"1", "09-08-2026 10:05:00.0", "1",
+		"2", "09-08-2026 10:05:00.1", "8",
+	), cur)
+	if len(evs) != 2 || next.ID != 2 {
+		t.Errorf("got %d events, cursor %d; want 2 and 2", len(evs), next.ID)
+	}
+}
+
+// Across a DST fall-back the repeated hour parses as its first occurrence,
+// so row 200, logged at 01:10 EST, parses an hour early and before row 100
+// (01:30 EDT). That is not a renumbering: the cursor's own row still
+// parses to the cursor's instant, and only row 201 is new. With the cursor's
+// row filtered out of the answer, row 100 is later than the cursor by less
+// than the zone step, so it is not taken for a reboot either.
+func TestLogDSTFallBackIsNotRenumbering(t *testing.T) {
+	cur := logCursor{ID: 200, At: wall(t, "11-01-2026 01:10:00.0")}
+	evs, next := readLog(t, logXML(
+		"100", "11-01-2026 01:30:00.0", "1",
+		"200", "11-01-2026 01:10:00.0", "8",
+		"201", "11-01-2026 01:20:00.0", "10",
+	), cur)
+	if len(evs) != 1 || next.ID != 201 {
+		t.Errorf("cursor row present: got %d events, cursor %d; want row 201 only", len(evs), next.ID)
+	}
+	evs, next = readLog(t, logXML(
+		"100", "11-01-2026 01:30:00.0", "1",
+		"201", "11-01-2026 01:20:00.0", "10",
+	), cur)
+	if len(evs) != 1 || next.ID != 201 {
+		t.Errorf("cursor row filtered: got %d events, cursor %d; want row 201 only", len(evs), next.ID)
+	}
+}
+
 func TestLogBoundsOneRead(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("<EventResponses><EventResponse>")
