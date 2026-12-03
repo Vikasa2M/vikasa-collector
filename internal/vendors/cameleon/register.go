@@ -28,13 +28,16 @@ import (
 //	    cabinet_id: 1                                  # fault if %R90 bits 1–6 differ
 //	    program_crc: "0x00000000"                      # fault while live %R91/%R92 differ
 //	    config_crc: "0x00000000"                       # fault while live %R93/%R94 differ
-//	    watchdog_stall: "5s"                           # default 5s; 0s disables the stall inference only
+//	    watchdog_stall: "15s"                          # default 15s; 0s disables the stall inference only
 //
 // The read is the configured dsw span, not a fixed gate count or a fixed
 // start. PLC status (%R90–%R94) is processed when that whole block sits
 // inside the span. Omitting connection.plc does not turn that off. The
-// parser's watchdog_stall default is 5s; 0s disables only the stall
-// inference, not the other status bits. cabinet_id, program_crc and
+// parser's watchdog_stall default is 15s; 0s disables only the stall
+// inference, not the other status bits. plc/not-scanning also needs two
+// consecutive unchanged samples, each less than 16s after the one before
+// (the counter's wrap period at the guide's ½-second rate), so a
+// poll_interval of 16s or more never raises it. cabinet_id, program_crc and
 // config_crc are compared only when those keys are set. A gate-only span
 // that starts at %R101 does not include %R90–%R94.
 //
@@ -136,7 +139,7 @@ func parseACSBlock(conn map[string]any) (acsConn, error) {
 		return out, fmt.Errorf("connection.dsw.start+length-1 must be <= 65535")
 	}
 	out.dswStart, out.dswLen = start, length
-	out.plc.watchdogStall = 5 * time.Second
+	out.plc.watchdogStall = 15 * time.Second
 
 	rawGates, ok := conn["gates"].([]any)
 	if !ok || len(rawGates) == 0 {

@@ -33,7 +33,7 @@ type cabinetCfg struct {
 }
 
 // plcCfg is the optional comparison against %R90–%R94. A zero watchdogStall
-// disables plc/not-scanning. The config parser sets the 5s default; NewACS
+// disables plc/not-scanning. The config parser sets the 15s default; NewACS
 // leaves it disabled so a scripted block does not grow a stall fault.
 type plcCfg struct {
 	hasCabinetID  bool
@@ -68,13 +68,31 @@ type acs struct {
 	// operator disables the inference. wdMoved is true once this process has
 	// seen the counter change, which is the evidence a prior stall ended.
 	// The times here are monotonic readings from a.now. They are not stored.
+	// wdAt is the previous sample and wdRepeats counts consecutive
+	// unchanged samples taken less than watchdogWrap apart.
 	wdHave     bool
 	wdLast     uint16
 	wdSince    time.Time
+	wdAt       time.Time
+	wdRepeats  int
 	wdStalled  bool
 	wdRestored bool
 	wdMoved    bool
 }
+
+// The %R90 watchdog counter is bits 11–15 of PLC Device Status Word 0
+// (Cameleon-PLC Interface Programming Guide v1.4, Table 4). The guide's PLC
+// Functionality item 2 has the PLC increment it every ½ second, not every
+// scan, so a scanning PLC wraps the five-bit field every 16 s. The same
+// item says bits 10–15; read from bit 11, that counter wraps every 32 s.
+// Two equal samples less than watchdogWrap apart therefore mean the counter
+// did not move under either reading. A longer gap is not evidence.
+const watchdogWrap = 16 * time.Second
+
+// watchdogRepeats is how many consecutive unchanged samples, each less than
+// watchdogWrap after the one before, plc/not-scanning needs. One repeat
+// could be a PLC that does not follow the ½-second rule aliasing by chance.
+const watchdogRepeats = 2
 
 // NewACS wraps an already-open word reader (fixtures / live tests).
 func NewACS(deviceID string, client wordClient, dswStart, dswLen int, gates []gateCfg, cab cabinetCfg) adapter.StateReader {
@@ -333,10 +351,6 @@ func (a *acs) RestoreFaults(faults []model.Fault) {
 func (a *acs) stalled(counter uint16, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// counter is the sampled five-bit field. Equality cannot tell a frozen
-	// counter from one that advanced by a multiple of 32 between polls.
-	// No single poll interval removes that alias for every tick rate, so
-	// the stall check stays enabled and does not claim a safe cadence.
 	// watchdog_stall of 0 disables the inference. That is configuration,
 	// not an observation that the controller resumed scanning.
 	if a.plc.watchdogStall <= 0 {
@@ -348,6 +362,8 @@ func (a *acs) stalled(counter uint16, now time.Time) bool {
 		a.wdHave = true
 		a.wdLast = counter
 		a.wdSince = now
+		a.wdAt = now
+		a.wdRepeats = 0
 		if moved {
 			a.wdMoved = true
 			a.wdRestored = false
@@ -362,11 +378,21 @@ func (a *acs) stalled(counter uint16, now time.Time) bool {
 		a.wdStalled = false
 		return false
 	}
-	if a.wdRestored {
+	gap := now.Sub(a.wdAt)
+	a.wdAt = now
+	if a.wdRestored || a.wdStalled {
 		a.wdStalled = true
 		return true
 	}
-	if now.Before(a.wdSince.Add(a.plc.watchdogStall)) {
+	if gap >= watchdogWrap {
+		// The counter may have wrapped back to the same value. Start a
+		// new window from this sample.
+		a.wdSince = now
+		a.wdRepeats = 0
+		return false
+	}
+	a.wdRepeats++
+	if a.wdRepeats < watchdogRepeats || now.Before(a.wdSince.Add(a.plc.watchdogStall)) {
 		return false
 	}
 	a.wdStalled = true
@@ -406,4 +432,6 @@ func (a *acs) clearWatchdogUnlessStalled() {
 	a.wdHave = false
 	a.wdLast = 0
 	a.wdSince = time.Time{}
+	a.wdAt = time.Time{}
+	a.wdRepeats = 0
 }

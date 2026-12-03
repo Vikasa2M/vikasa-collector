@@ -147,7 +147,7 @@ func TestParseACSBlockDefaults(t *testing.T) {
 	if cfg.timeout != 5*time.Second {
 		t.Fatalf("timeout = %v, want 5s default", cfg.timeout)
 	}
-	if cfg.plc.watchdogStall != 5*time.Second {
-		t.Fatalf("watchdogStall = %v, want 5s default", cfg.plc.watchdogStall)
+	if cfg.plc.watchdogStall != 15*time.Second {
+		t.Fatalf("watchdogStall = %v, want 15s default", cfg.plc.watchdogStall)
 	}
 }

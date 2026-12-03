@@ -136,8 +136,67 @@ func TestPLCWatchdogStallAndWrap(t *testing.T) {
 		t.Fatal("watchdog wrap 31 -> 0 must count as a change")
 	}
 	now = now.Add(5 * time.Second)
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("one unchanged sample after the wrap must not raise")
+	}
+	now = now.Add(5 * time.Second)
 	if !faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
 		t.Fatal("wanted a new stall after the wrap")
+	}
+}
+
+// TestPLCWatchdogOneRepeatAtTheDefaultsIsNotAStall is the maintainer's
+// case: at the 5s default poll, one repeated counter value is not a stall,
+// even when watchdog_stall is no longer than the poll interval.
+func TestPLCWatchdogOneRepeatAtTheDefaultsIsNotAStall(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	words := make([]uint16, 110)
+	words[0] = 7 << 11
+	a := plcACS(words, plcCfg{watchdogStall: 5 * time.Second}, func() time.Time { return now })
+	_ = mustSnap(t, a)
+	now = now.Add(5 * time.Second)
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("one repeated value raised plc/not-scanning")
+	}
+	words[0] = 17 << 11
+	now = now.Add(5 * time.Second)
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("a moving counter raised plc/not-scanning")
+	}
+	now = now.Add(5 * time.Second)
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("one repeat after a move raised plc/not-scanning")
+	}
+	now = now.Add(5 * time.Second)
+	if !faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("two consecutive repeats past watchdog_stall must raise")
+	}
+}
+
+// TestPLCWatchdogSamplesAWrapApartAreNotEvidence keeps equal samples 16s or
+// more apart from raising a stall: at the guide's ½-second rate the counter
+// may have wrapped back to the same value.
+func TestPLCWatchdogSamplesAWrapApartAreNotEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	words := make([]uint16, 110)
+	words[0] = 3 << 11
+	a := plcACS(words, plcCfg{watchdogStall: 15 * time.Second}, func() time.Time { return now })
+	for i := 0; i < 6; i++ {
+		if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+			t.Fatalf("sample %d, %s apart, raised plc/not-scanning", i, watchdogWrap)
+		}
+		now = now.Add(watchdogWrap)
+	}
+	// A shorter gap after a long one starts a new window from that sample.
+	now = now.Add(-watchdogWrap + 5*time.Second)
+	for i := 0; i < 2; i++ {
+		if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+			t.Fatalf("sample %d of the new window raised early", i)
+		}
+		now = now.Add(5 * time.Second)
+	}
+	if !faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("wanted a stall after 15s of samples 5s apart")
 	}
 }
 
@@ -150,6 +209,10 @@ func TestPLCWatchdogFailedReadPreservesRaisedStall(t *testing.T) {
 
 	if evs := e.Apply(mustSnap(t, a)); len(evs) != 0 {
 		t.Fatalf("first sample = %v", evs)
+	}
+	now = now.Add(5 * time.Second)
+	if evs := e.Apply(mustSnap(t, a)); len(evs) != 0 {
+		t.Fatalf("one unchanged sample = %v", evs)
 	}
 	now = now.Add(5 * time.Second)
 	evs := e.Apply(mustSnap(t, a))
@@ -266,7 +329,7 @@ func TestParsePLCBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bare.plc.watchdogStall != 5*time.Second || bare.plc.hasCabinetID {
+	if bare.plc.watchdogStall != 15*time.Second || bare.plc.hasCabinetID {
 		t.Fatalf("default plc = %+v", bare.plc)
 	}
 	for _, conn := range []map[string]any{

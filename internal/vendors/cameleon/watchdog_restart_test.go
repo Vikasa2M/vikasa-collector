@@ -39,6 +39,10 @@ func TestPLCWatchdogRestartDoesNotFalseClear(t *testing.T) {
 		t.Fatalf("baseline events = %v, want none", evs)
 	}
 	now = now.Add(5 * time.Second)
+	if evs := eng.Apply(mustSnap(t, first)); len(evs) != 0 {
+		t.Fatalf("one unchanged sample = %v, want none", evs)
+	}
+	now = now.Add(5 * time.Second)
 	raised := eng.Apply(mustSnap(t, first))
 	if len(raised) != 1 {
 		t.Fatalf("stall events = %v, want one raise", raised)
@@ -91,6 +95,10 @@ func TestPLCWatchdogRestartDoesNotFalseClear(t *testing.T) {
 	}
 
 	now = now.Add(5 * time.Second)
+	if evs = restored.Apply(mustSnap(t, second)); len(evs) != 0 {
+		t.Fatalf("one unchanged sample after the clear = %v, want none", evs)
+	}
+	now = now.Add(5 * time.Second)
 	evs = restored.Apply(mustSnap(t, second))
 	if len(evs) != 1 {
 		t.Fatalf("later stall = %v, want one new raise", evs)
@@ -131,6 +139,10 @@ func TestPLCWatchdogRestartWithoutStandingStall(t *testing.T) {
 	b := plcACS(append([]uint16(nil), words...), plc, clock)
 	if evs := next.Apply(mustSnap(t, b)); len(evs) != 0 {
 		t.Fatalf("restart without a stall = %v", evs)
+	}
+	now = now.Add(5 * time.Second)
+	if evs := next.Apply(mustSnap(t, b)); len(evs) != 0 {
+		t.Fatalf("one unchanged sample after a quiet restart = %v", evs)
 	}
 	now = now.Add(5 * time.Second)
 	evs := next.Apply(mustSnap(t, b))

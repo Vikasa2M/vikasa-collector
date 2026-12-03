@@ -99,6 +99,10 @@ func TestWatchdogStallEncodesControllerKind(t *testing.T) {
 	if evs := applyRead(t, engine, plc); len(evs) != 0 {
 		t.Fatalf("counter change 30 -> 31 events = %v", evs)
 	}
+	plc.SetClock(start.Add(10 * time.Second))
+	if evs := applyRead(t, engine, plc); len(evs) != 0 {
+		t.Fatalf("one unchanged sample at counter 31 = %v; a stall needs two", evs)
+	}
 	plc.SetClock(secondStall)
 	raisedEv = oneFault(t, applyRead(t, engine, plc), "second stall at counter 31")
 	raised = decodeWatchdogRaised(t, em, raisedEv)
