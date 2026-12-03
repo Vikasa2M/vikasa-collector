@@ -220,8 +220,20 @@ func TestACSReadGoldenACS1(t *testing.T) {
 	if !ok {
 		t.Fatal("missing fault-set")
 	}
+	if n := len(fs.(model.FaultSet).Faults); n != 0 {
+		t.Fatalf("fixture %%R90 bit 10 raised a fault without fault_bit; faults = %+v", fs)
+	}
+	a.(*acs).plc.faultBit = true
+	snap, err = a.Read(context.Background())
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	fs, ok = snap.Facet(model.KindFaultSet)
+	if !ok {
+		t.Fatal("missing fault-set")
+	}
 	if n := len(fs.(model.FaultSet).Faults); n != 1 || fs.(model.FaultSet).Faults[0].ID != "plc/fault" {
-		t.Fatalf("fixture %%R90 has the PLC fault bit; faults = %+v", fs)
+		t.Fatalf("fixture %%R90 has bit 10 set and fault_bit is on; faults = %+v", fs)
 	}
 }
 

@@ -129,6 +129,7 @@ devices:
   # words use only bit 0. PLC status is read when dsw covers %R90-%R94;
   # omitting plc does not disable that, and watchdog_stall defaults to 15s.
   # plc.cabinet_id is compared with %R90 bits 1-6 only when that key is set.
+  # plc/fault (%R90 bit 10) is raised only with plc.fault_bit: true.
   - id: acs-1
     vendor: cameleon
     device_kind: acs

@@ -40,15 +40,16 @@ func TestPLCStatusBitsRaiseAndClear(t *testing.T) {
 		name string
 		bit  int
 		id   string
+		plc  plcCfg
 	}{
-		{"plc fault", 10, "plc/fault"},
-		{"cabinet id changed", 7, "plc/cabinet-id-changed"},
+		{"plc fault", 10, "plc/fault", plcCfg{faultBit: true}},
+		{"cabinet id changed", 7, "plc/cabinet-id-changed", plcCfg{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			words := make([]uint16, 110)
 			words[0] = 1 << tc.bit
-			a := plcACS(words, plcCfg{}, nil)
+			a := plcACS(words, tc.plc, nil)
 			e := synth.NewEngine(synth.NewFaultDiffer())
 			var raised []string
 			for _, ev := range e.Apply(mustSnap(t, a)) {
@@ -72,6 +73,41 @@ func TestPLCStatusBitsRaiseAndClear(t *testing.T) {
 			}
 			if len(cleared) != 1 || cleared[0] != tc.id {
 				t.Fatalf("clears = %v", cleared)
+			}
+		})
+	}
+}
+
+// TestPLCFaultBitIsOptIn decodes the two recorded %R90 words. Both have
+// bit 10 set; plc/fault is raised only with fault_bit on. Bits 1–6 are the
+// cabinet ID (1) and bits 11–15 the watchdog counter (5 and 19) under
+// guide v1.4 Table 4.
+func TestPLCFaultBitIsOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		r90     uint16
+		counter uint16
+	}{
+		{"2026-09-11 word image", 0x2E02, 5},
+		{"2026-10-20 recording", 0x9E02, 19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			words := make([]uint16, 110)
+			words[0] = tc.r90
+			if got := (tc.r90 >> 1) & 0x3f; got != 1 {
+				t.Fatalf("cabinet id = %d, want 1", got)
+			}
+			if got := tc.r90 >> 11; got != tc.counter {
+				t.Fatalf("watchdog counter = %d, want %d", got, tc.counter)
+			}
+			cfg := plcCfg{hasCabinetID: true, cabinetID: 1}
+			if got := faultIDs(t, mustSnap(t, plcACS(words, cfg, nil))); len(got) != 0 {
+				t.Fatalf("default faults = %v, want none", got)
+			}
+			cfg.faultBit = true
+			got := faultIDs(t, mustSnap(t, plcACS(words, cfg, nil)))
+			if len(got) != 1 || !got["plc/fault"] {
+				t.Fatalf("fault_bit faults = %v, want only plc/fault", got)
 			}
 		})
 	}
@@ -313,12 +349,13 @@ func TestParsePLCBlock(t *testing.T) {
 			"program_crc":    "0xAABBCCDD",
 			"config_crc":     "0x10",
 			"watchdog_stall": "0s",
+			"fault_bit":      true,
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ok.plc.hasCabinetID || ok.plc.cabinetID != 1 || ok.plc.programCRC != 0xAABBCCDD || ok.plc.configCRC != 0x10 || ok.plc.watchdogStall != 0 {
+	if !ok.plc.hasCabinetID || ok.plc.cabinetID != 1 || ok.plc.programCRC != 0xAABBCCDD || ok.plc.configCRC != 0x10 || ok.plc.watchdogStall != 0 || !ok.plc.faultBit {
 		t.Fatalf("plc = %+v", ok.plc)
 	}
 	bare, err := parseACSBlock(map[string]any{
@@ -329,7 +366,7 @@ func TestParsePLCBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bare.plc.watchdogStall != 15*time.Second || bare.plc.hasCabinetID {
+	if bare.plc.watchdogStall != 15*time.Second || bare.plc.hasCabinetID || bare.plc.faultBit {
 		t.Fatalf("default plc = %+v", bare.plc)
 	}
 	for _, conn := range []map[string]any{
@@ -345,6 +382,9 @@ func TestParsePLCBlock(t *testing.T) {
 		{"srtp": map[string]any{"address": "203.0.113.10:18245"}, "dsw": map[string]any{"start": 90, "length": 110},
 			"gates": []any{map[string]any{"id": "WG-1", "dsw": 101, "kind": "warning"}},
 			"plc":   map[string]any{"nope": true}},
+		{"srtp": map[string]any{"address": "203.0.113.10:18245"}, "dsw": map[string]any{"start": 90, "length": 110},
+			"gates": []any{map[string]any{"id": "WG-1", "dsw": 101, "kind": "warning"}},
+			"plc":   map[string]any{"fault_bit": "true"}},
 		{"srtp": map[string]any{"address": "203.0.113.10:18245"}, "dsw": map[string]any{"start": 200, "length": 10},
 			"gates": []any{map[string]any{"id": "WG-1", "dsw": 200, "kind": "warning"}},
 			"plc":   map[string]any{"cabinet_id": 1}},

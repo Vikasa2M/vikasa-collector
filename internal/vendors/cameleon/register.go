@@ -29,6 +29,7 @@ import (
 //	    program_crc: "0x00000000"                      # fault while live %R91/%R92 differ
 //	    config_crc: "0x00000000"                       # fault while live %R93/%R94 differ
 //	    watchdog_stall: "15s"                          # default 15s; 0s disables the stall inference only
+//	    fault_bit: false                               # default false; true raises plc/fault from %R90 bit 10
 //
 // The read is the configured dsw span, not a fixed gate count or a fixed
 // start. PLC status (%R90–%R94) is processed when that whole block sits
@@ -38,7 +39,8 @@ import (
 // consecutive unchanged samples, each less than 16s after the one before
 // (the counter's wrap period at the guide's ½-second rate), so a
 // poll_interval of 16s or more never raises it. cabinet_id, program_crc and
-// config_crc are compared only when those keys are set. A gate-only span
+// config_crc are compared only when those keys are set. plc/fault is raised
+// only with fault_bit: true; see plcFaults for the %R90 layout and why. A gate-only span
 // that starts at %R101 does not include %R90–%R94.
 //
 // A stall restored from the previous process stays until this process sees
@@ -229,7 +231,7 @@ func parsePLCBlock(out *acsConn, m map[string]any) error {
 	if out.dswStart > 90 || 94 >= out.dswStart+out.dswLen {
 		return fmt.Errorf("connection.plc requires %%R90-%%R94 inside the DSW block")
 	}
-	if err := adapter.OnlyKeys("connection.plc", m, "cabinet_id", "program_crc", "config_crc", "watchdog_stall"); err != nil {
+	if err := adapter.OnlyKeys("connection.plc", m, "cabinet_id", "program_crc", "config_crc", "watchdog_stall", "fault_bit"); err != nil {
 		return err
 	}
 	if _, ok := m["cabinet_id"]; ok {
@@ -277,6 +279,13 @@ func parsePLCBlock(out *acsConn, m map[string]any) error {
 			return fmt.Errorf("connection.plc.watchdog_stall must be a duration >= 0")
 		}
 		out.plc.watchdogStall = d
+	}
+	if v, ok := m["fault_bit"]; ok {
+		b, ok := v.(bool)
+		if !ok {
+			return fmt.Errorf("connection.plc.fault_bit must be a boolean, got %T", v)
+		}
+		out.plc.faultBit = b
 	}
 	return nil
 }

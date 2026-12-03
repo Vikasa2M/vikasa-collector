@@ -19,16 +19,28 @@ type CabinetWords struct {
 	LFFault, SPFault, Door, GateEstop int
 }
 
-// ReadBlock decodes a fixed %R image the way a live Read would. Tests
-// outside this package use it so they do not need a PLC.
+// PLCOptions are the connection.plc settings ReadBlockWithPLC applies.
+type PLCOptions struct {
+	FaultBit bool // connection.plc.fault_bit
+}
+
+// ReadBlock decodes a fixed %R image the way a live Read would, with the
+// connection.plc defaults. Tests outside this package use it so they do not
+// need a PLC.
 func ReadBlock(deviceID string, dswStart int, words []uint16, gates []GateWord, cab CabinetWords) (*model.Snapshot, error) {
+	return ReadBlockWithPLC(deviceID, dswStart, words, gates, cab, PLCOptions{})
+}
+
+// ReadBlockWithPLC is ReadBlock with connection.plc settings.
+func ReadBlockWithPLC(deviceID string, dswStart int, words []uint16, gates []GateWord, cab CabinetWords, plc PLCOptions) (*model.Snapshot, error) {
 	gs := make([]gateCfg, len(gates))
 	for i, g := range gates {
 		gs[i] = gateCfg{id: g.ID, kind: g.Kind, dsw: g.DSW}
 	}
 	a := NewACS(deviceID, &staticWords{start: dswStart, words: words}, dswStart, len(words), gs, cabinetCfg{
 		lfFault: cab.LFFault, spFault: cab.SPFault, door: cab.Door, gateEstop: cab.GateEstop,
-	})
+	}).(*acs)
+	a.plc.faultBit = plc.FaultBit
 	return a.Read(context.Background())
 }
 

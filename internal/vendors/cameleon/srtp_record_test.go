@@ -291,6 +291,8 @@ func readACS(t *testing.T, addr string) (*model.Snapshot, *model.GateBank, model
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	a := NewACS("acs-lab", client, 90, 110, labGates(), labCabinet())
+	// fault_bit on, so the recorded %R90 bit 10 is decoded as plc/fault.
+	a.(*acs).plc.faultBit = true
 	snap, err := a.Read(context.Background())
 	if err != nil {
 		t.Fatalf("Read: %v", err)

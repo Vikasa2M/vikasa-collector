@@ -20,7 +20,7 @@ func TestPLCWatchdogRestartDoesNotFalseClear(t *testing.T) {
 	const counter = uint16(4)
 	words[0] = counter << 11
 	clock := func() time.Time { return now }
-	plc := plcCfg{watchdogStall: 5 * time.Second}
+	plc := plcCfg{watchdogStall: 5 * time.Second, faultBit: true}
 
 	var stored []byte
 	eng := synth.NewEngine(synth.NewFaultDiffer()).WithChangeHook(func(_ string, k model.Kind, f model.Facet) {

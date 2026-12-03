@@ -25,19 +25,20 @@ import (
 )
 
 // TestACSRecordedPollDeclinesUnmappedFaults boots the recorded ACS1 %R image
-// through synth + the openits emitter. After the new reversible-lane leaves,
-// the fixture's plc/fault encodes; only a deliberately declined type (cabinet
-// gate-estop) would still drop. The recorded poll has no gate-estop, so the
-// declined count is 0.
+// through synth + the openits emitter with fault_bit on. After the new
+// reversible-lane leaves, the fixture's plc/fault encodes; only a
+// deliberately declined type (cabinet gate-estop) would still drop. The
+// recorded poll has no gate-estop, so the declined count is 0.
 func TestACSRecordedPollDeclinesUnmappedFaults(t *testing.T) {
 	words := make([]uint16, 110)
-	words[0] = 0x2E02 // fixture %R90: PLC fault bit
+	words[0] = 0x2E02 // fixture %R90: bit 10 (PLC fault) set
 	words[11] = 0x0025
 	words[14] = 0x0021
-	snap, err := cameleon.ReadBlock("acs-1", 90, words, []cameleon.GateWord{
+	snap, err := cameleon.ReadBlockWithPLC("acs-1", 90, words, []cameleon.GateWord{
 		{ID: "WG-1", Kind: model.GateKindWarning, DSW: 101},
 		{ID: "BG-1", Kind: model.GateKindBarrier, DSW: 104},
-	}, cameleon.CabinetWords{LFFault: 179, SPFault: 180, Door: 181, GateEstop: 182})
+	}, cameleon.CabinetWords{LFFault: 179, SPFault: 180, Door: 181, GateEstop: 182},
+		cameleon.PLCOptions{FaultBit: true})
 	if err != nil {
 		t.Fatal(err)
 	}

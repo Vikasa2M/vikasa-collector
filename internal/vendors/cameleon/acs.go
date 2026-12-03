@@ -35,7 +35,9 @@ type cabinetCfg struct {
 // plcCfg is the optional comparison against %R90–%R94. A zero watchdogStall
 // disables plc/not-scanning. The config parser sets the 15s default; NewACS
 // leaves it disabled so a scripted block does not grow a stall fault.
+// faultBit opts in to plc/fault from %R90 bit 10; it is off by default.
 type plcCfg struct {
+	faultBit      bool
 	hasCabinetID  bool
 	cabinetID     int
 	hasProgramCRC bool
@@ -266,6 +268,22 @@ func (a *acs) seesPLCStatus() bool {
 	return a.dswStart <= 90 && 94 < a.dswStart+a.dswLen
 }
 
+// plcFaults decodes PLC Device Status Word 0 (%R90) as laid out in Table 4
+// of the Cameleon-PLC Interface Programming Guide v1.4:
+//
+//	bit 0      redundancy status (0 standby, 1 active)      not read
+//	bits 1–6   cabinet ID [1..63]                           plc/cabinet-id-mismatch
+//	bit 7      cabinet ID changed                           plc/cabinet-id-changed
+//	bit 8      user logged in to the local HMI              not read
+//	bit 9      MCU Auto/Manual (0 manual, 1 auto)           not read
+//	bit 10     PLC fault                                    plc/fault, opt-in
+//	bits 11–15 PLC watchdog (scan) counter [0..31]          plc/not-scanning
+//
+// The guide's PLC Functionality item 2 places the watchdog counter in bits
+// 10–15 instead, which would make bit 10 part of the counter. Every %R90
+// sample recorded in the lab so far has bit 10 set, so plc/fault is raised
+// only when connection.plc.fault_bit is true. %R91/%R92 and %R93/%R94 are
+// the program and configuration CRCs.
 func (a *acs) plcFaults(words []uint16, now time.Time) ([]model.Fault, error) {
 	dsw0, err := wordAt(words, a.dswStart, 90)
 	if err != nil {
@@ -293,7 +311,7 @@ func (a *acs) plcFaults(words []uint16, now time.Time) ([]model.Fault, error) {
 			ID: id, Severity: sev, Category: model.CategoryCabinet, Description: desc, Type: ft,
 		})
 	}
-	if dsw0&(1<<10) != 0 {
+	if a.plc.faultBit && dsw0&(1<<10) != 0 {
 		add("plc/fault", model.FaultTypePLCFault, "PLC fault bit active", model.SeverityMajor)
 	}
 	if dsw0&(1<<7) != 0 {
