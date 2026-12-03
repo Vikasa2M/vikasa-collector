@@ -35,7 +35,7 @@ blocking collection upstream.
 
 `internal/wire/openits` is the only catalog emitter, and its name carries no
 version. Exactly one openits-models version is compiled in at a time. The
-pin in `go.mod` names a release tag (v0.8.0 today), never a `replace`
+pin in `go.mod` names a release tag (v0.9.0 today), never a `replace`
 directive ([ADR 0018](../adr/0018-tagged-model-pins.md)), and every
 deployment runs one catalog version
 ([ADR 0005](../adr/0005-one-catalog-version-per-instance.md)), selected by
@@ -123,7 +123,10 @@ The fields, in the order they are hashed:
    coincide, but the digest is defined on occurred-at, not on `ce-time`.
 4. **`identity`** — the encoded payload with producer-assigned fields
    (`sequence`, `observed-by`) cleared, so the id describes the occurrence,
-   not the act of observing it. Only `internal/wire` knows the proto shape,
+   not the act of observing it. Collector-joined leaves (`phase-served`, at
+   any depth) are cleared too: they come from the last call-phase poll, not
+   the occurrence, and a replay after a crash may encode the row before
+   that poll has run. Only `internal/wire` knows the proto shape,
    so the emitter does the clearing (`wire.Encoded.Identity`) and `EventID`
    just takes bytes.
 

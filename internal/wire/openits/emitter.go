@@ -112,6 +112,11 @@ var ceTypeFor = map[key]string{
 	{"fault-raised", "perception"}:      "openits.perception.fault-raised.v1",
 	{"fault-cleared", "perception"}:     "openits.perception.fault-cleared.v1",
 
+	{"fault-raised", "acs"}:  "openits.reversible-lane.fault-raised.v1",
+	{"fault-cleared", "acs"}: "openits.reversible-lane.fault-cleared.v1",
+
+	{"gate-status-changed", "acs"}: "openits.reversible-lane.gate-status-changed.v1",
+
 	{"traffic-interval-report", "traffic-sensor"}: "openits.traffic-sensor.traffic-interval-report.v1",
 
 	{"zone-incident-detected", "perception"}: "openits.perception.zone-incident-detected.v1",
@@ -134,6 +139,15 @@ var ceTypeFor = map[key]string{
 	{"preemption-activated", "asc"}:      "openits.signal-control.preemption-activated.v1",
 	{"preemption-cleared", "asc"}:        "openits.signal-control.preemption-cleared.v1",
 	{"detector-report", "asc"}:           "openits.signal-control.detector-report.v1",
+
+	// High-resolution log rows (ADR 0025), routed by Indiana family.
+	{"hr-phase", "asc"}:        "openits.signal-control.phase-state-change.v1",
+	{"hr-pedestrian", "asc"}:   "openits.signal-control.pedestrian-event.v1",
+	{"hr-detector", "asc"}:     "openits.signal-control.detector-transition.v1",
+	{"hr-overlap", "asc"}:      "openits.signal-control.overlap-change.v1",
+	{"hr-preemption", "asc"}:   "openits.signal-control.preemption-event.v1",
+	{"hr-coordination", "asc"}: "openits.signal-control.coordination-change.v1",
+	{"hr-unmapped", "asc"}:     "openits.signal-control.unmapped-event.v1",
 
 	{"message-activation-failed", "dms"}: "openits.dms.message-activation-failed.v1",
 	{"message-changed", "dms"}:           "openits.dms.message-changed.v1",
@@ -199,6 +213,7 @@ func (e *emitter) payload(ev model.Event) (proto.Message, bool) {
 	for _, family := range []func(model.Event) (proto.Message, bool){
 		e.encodeSignalControl, e.encodeDMS, e.encodeShared, e.encodeCCTV,
 		e.encodePerception, e.encodeZoneOccupancy, e.encodeTrafficSensor,
+		e.encodeReversibleLane,
 	} {
 		if msg, ok := family(ev); ok {
 			return msg, true
@@ -271,7 +286,17 @@ func (e *emitter) modeChanged(b model.Base, kind, prior, current string) *common
 // rather than the occurrence, and so must not feed the deterministic ce-id.
 var producerAssigned = []string{"sequence", "sequence_epoch", "observed_by"}
 
-// identityBytes marshals msg with the producer-assigned leaves cleared.
+// collectorJoined names leaves the collector joins from other state at
+// encode time rather than reads from the occurrence, cleared at every depth
+// (detector-transition's own, and each detector-report detector's).
+// phase-served is the detector's call-phase assignment as last polled: a
+// replay after a crash can encode the same log row or period before that
+// poll has run, without it, and must still get the same ce-id or the
+// consumer sees the occurrence twice.
+var collectorJoined = []string{"phase_served"}
+
+// identityBytes marshals msg with the producer-assigned and collector-joined
+// leaves cleared.
 //
 // Done generically via protoreflect rather than as a per-message type switch.
 // That is a deliberate exception to this package's no-reflection rule, which
@@ -288,5 +313,34 @@ func identityBytes(msg proto.Message) ([]byte, error) {
 			clone.ProtoReflect().Clear(fd)
 		}
 	}
+	clearJoined(clone.ProtoReflect())
 	return proto.MarshalOptions{Deterministic: true}.Marshal(clone)
+}
+
+// clearJoined clears the collectorJoined leaves of m and of every message
+// nested in it.
+func clearJoined(m protoreflect.Message) {
+	fields := m.Descriptor().Fields()
+	for _, name := range collectorJoined {
+		if fd := fields.ByName(protoreflect.Name(name)); fd != nil {
+			m.Clear(fd)
+		}
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsList() && fd.Message() != nil:
+			l := v.List()
+			for i := range l.Len() {
+				clearJoined(l.Get(i).Message())
+			}
+		case fd.IsMap() && fd.MapValue().Message() != nil:
+			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+				clearJoined(mv.Message())
+				return true
+			})
+		case fd.Message() != nil && !fd.IsList() && !fd.IsMap():
+			clearJoined(v.Message())
+		}
+		return true
+	})
 }

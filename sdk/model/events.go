@@ -13,6 +13,16 @@ type Event interface {
 	EventOccurredAt() time.Time
 }
 
+// LogEvent is an event an EventReader reads from a device's own log rather
+// than one synth derives from a diff. The core stamps the device's identity
+// onto it — as it does a Snapshot's — so an adapter cannot publish an event
+// as another device, or under a kind that disagrees with its registration.
+type LogEvent interface {
+	Event
+	// Stamped returns the event with DeviceID and DeviceKind set.
+	Stamped(deviceID, deviceKind string) Event
+}
+
 // Base carries the fields every event has; embed it.
 type Base struct {
 	DeviceID string
@@ -92,6 +102,8 @@ type FaultRaised struct {
 	Category      FaultCategory
 	Description   string
 	FirstObserved time.Time // when the fault began (ADR 0024)
+	Type          FaultType
+	GateID        string
 }
 
 func (FaultRaised) EventKind() string { return "fault-raised" }
@@ -104,6 +116,8 @@ type FaultCleared struct {
 	FaultID       string
 	Category      FaultCategory // the cleared fault's, so the clear names the same class as its raise
 	FirstObserved time.Time     // when the cleared fault began (ADR 0024)
+	Type          FaultType     // remembered with the raise so the clear maps the same kind
+	GateID        string
 }
 
 func (FaultCleared) EventKind() string { return "fault-cleared" }
@@ -114,6 +128,7 @@ type DetectorReading struct {
 	Channel         uint32
 	VolumeDelta     uint32
 	OccupancyTenths uint16
+	PhaseServed     uint8 // 0: none or unknown, omitted on the wire
 }
 
 // DetectorReport is the per-interval detector summary, emitted every poll
@@ -311,3 +326,19 @@ type CCTVTourStateChanged struct {
 }
 
 func (CCTVTourStateChanged) EventKind() string { return "cctv-tour-state-changed" }
+
+// GateStatusChanged fires when one gate's position or operating mode
+// changes. Both axes are carried on the one event: the wire notification
+// is a single gate-status snapshot, and a poll that moves both is one
+// change. Gates are independent, so two gates moving in one poll produce
+// two events.
+type GateStatusChanged struct {
+	Base
+	GateID           string
+	Position         GatePosition
+	PreviousPosition GatePosition
+	Mode             GateMode
+	PreviousMode     GateMode
+}
+
+func (GateStatusChanged) EventKind() string { return "gate-status-changed" }

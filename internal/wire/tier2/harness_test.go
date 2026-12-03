@@ -12,9 +12,12 @@ import (
 // stateChecks are the harness checks that judge a device's YANG state tree
 // (Observation.Device): its identity, configuration, timing, diagnostics.
 // A collector publishes events and never that tree, so none of them can
-// apply. The four that also read events (TestHealth_OperationalStatus and
-// the three *MirrorsLiveState / *ZoneIsConfigured checks) compare events
-// against that tree, and so are ruled out with it.
+// apply. The five that also read events (TestHealth_OperationalStatus,
+// TestDetectorEvents_ReferenceConfiguredDetectors and the three
+// *MirrorsLiveState / *ZoneIsConfigured checks) compare events against that
+// tree, and so are ruled out with it: the detector one resolves each
+// detector-transition and pedestrian-event detector id against the device's
+// configured detectors, which the collector does not publish.
 var stateChecks = []string{
 	"TestCabinetPower_BatteryChargeReported",
 	"TestCabinetPower_OnBatteryHasRuntime",
@@ -65,9 +68,11 @@ var stateChecks = []string{
 	"TestDMSOperational_ModePresent",
 	"TestDMSPower_OffGridReportsCharge",
 	"TestDMSSchedule_DayPlanHasAction",
+	"TestDetectorEvents_ReferenceConfiguredDetectors",
 	"TestDetectors_AssignedToPhase",
 	"TestDetectors_AtLeastOne",
 	"TestDetectors_MeasurementReported",
+	"TestPedestrianDetectors_CallPhaseResolves",
 	"TestHealth_NotFlashing",
 	"TestHealth_OperationalStatus",
 	"TestIdentity_ControllerID",
