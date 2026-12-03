@@ -154,19 +154,21 @@ func TestPLCWatchdogRestartWithoutStandingStall(t *testing.T) {
 	}
 }
 
-// TestPLCWatchdogStallDisabledIsNotRecovery clears a restored stall when
-// inference is configured off, without treating the unchanged counter as
-// controller recovery. Time passing does not raise a replacement stall.
+// TestPLCWatchdogStallDisabledIsNotRecovery holds a restored stall when the
+// inference is configured off. watchdog_stall: 0s stops new stall
+// inferences; it is not evidence the PLC resumed scanning, so the fault
+// clears only once the counter is seen to change, and no new stall follows.
 func TestPLCWatchdogStallDisabledIsNotRecovery(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	words := make([]uint16, 110)
 	words[0] = 4 << 11
 	seen := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)
-	raw, err := json.Marshal(model.FaultSet{Faults: []model.Fault{{
+	restoredSet := model.FaultSet{Faults: []model.Fault{{
 		ID: "plc/not-scanning", Severity: model.SeverityCritical, Category: model.CategoryCabinet,
 		Description: "PLC watchdog has not advanced", Type: model.FaultTypePLCNotScanning,
 		FirstObserved: seen,
-	}}})
+	}}}
+	raw, err := json.Marshal(restoredSet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,20 +179,49 @@ func TestPLCWatchdogStallDisabledIsNotRecovery(t *testing.T) {
 	}
 	eng.Seed("acs-1", []model.Facet{facet})
 	a := plcACS(words, plcCfg{watchdogStall: 0}, func() time.Time { return now })
+	a.RestoreFaults(facet.(model.FaultSet).Faults)
+	for i := 0; i < 3; i++ {
+		if evs := eng.Apply(mustSnap(t, a)); len(evs) != 0 {
+			t.Fatalf("unchanged counter, sample %d, with the inference off = %v; want the restored stall held", i, evs)
+		}
+		now = now.Add(time.Minute)
+	}
+	words[0] = 5 << 11
 	evs := eng.Apply(mustSnap(t, a))
 	if len(evs) != 1 {
-		t.Fatalf("disabled inference = %v, want one clear", evs)
+		t.Fatalf("counter change = %v, want one clear", evs)
 	}
 	fc, ok := evs[0].(model.FaultCleared)
 	if !ok || !fc.FirstObserved.Equal(seen) || fc.Type != model.FaultTypePLCNotScanning {
 		t.Fatalf("clear = %#v", evs[0])
 	}
-	if words[0] != 4<<11 {
-		t.Fatal("counter changed; this case is configuration, not recovery")
+	for i := 0; i < 3; i++ {
+		now = now.Add(time.Minute)
+		if evs = eng.Apply(mustSnap(t, a)); len(evs) != 0 {
+			t.Fatalf("inference off, unchanged counter after the clear = %v; want no new stall", evs)
+		}
 	}
-	now = now.Add(time.Minute)
-	if evs = eng.Apply(mustSnap(t, a)); len(evs) != 0 {
-		t.Fatalf("disabled inference later = %v", evs)
+}
+
+// TestPLCWatchdogStallDisabledRestoreBeforeFirstRead covers a restore that
+// lands after the first read with the inference off.
+func TestPLCWatchdogStallDisabledRestoreBeforeFirstRead(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	words := make([]uint16, 110)
+	words[0] = 9 << 11
+	a := plcACS(words, plcCfg{watchdogStall: 0}, func() time.Time { return now })
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("inference off raised a stall with nothing restored")
+	}
+	a.RestoreFaults([]model.Fault{{ID: "plc/not-scanning"}})
+	now = now.Add(time.Second)
+	if !faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("a restored stall must be held while the counter is unchanged")
+	}
+	words[0] = 10 << 11
+	now = now.Add(time.Second)
+	if faultIDs(t, mustSnap(t, a))["plc/not-scanning"] {
+		t.Fatal("a counter change must end the restored stall")
 	}
 }
 

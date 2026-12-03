@@ -333,10 +333,12 @@ func (a *acs) plcFaults(words []uint16, now time.Time) ([]model.Fault, error) {
 // survive a restart, and publishing "not stalled" on the first sample would
 // clear a fault the engine just restored. Other faults are unaffected.
 // A record that predates fault types still matches on the fault id.
+// watchdog_stall: 0s does not drop a restored stall: the setting stops new
+// inferences, and only a counter change is evidence the PLC is scanning.
 func (a *acs) RestoreFaults(faults []model.Fault) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.plc.watchdogStall <= 0 || a.wdMoved {
+	if a.wdMoved {
 		return
 	}
 	for _, f := range faults {
@@ -351,12 +353,10 @@ func (a *acs) RestoreFaults(faults []model.Fault) {
 func (a *acs) stalled(counter uint16, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// watchdog_stall of 0 disables the inference. That is configuration,
-	// not an observation that the controller resumed scanning.
-	if a.plc.watchdogStall <= 0 {
-		a.wdRestored = false
-		return false
-	}
+	// watchdog_stall of 0 disables the inference of a new stall. That is
+	// configuration, not an observation that the controller resumed
+	// scanning, so the counter is still tracked and a restored stall is
+	// kept until it moves.
 	if !a.wdHave || counter != a.wdLast {
 		moved := a.wdHave && counter != a.wdLast
 		a.wdHave = true
@@ -384,6 +384,9 @@ func (a *acs) stalled(counter uint16, now time.Time) bool {
 		a.wdStalled = true
 		return true
 	}
+	if a.plc.watchdogStall <= 0 {
+		return false
+	}
 	if gap >= watchdogWrap {
 		// The counter may have wrapped back to the same value. Start a
 		// new window from this sample.
@@ -405,7 +408,7 @@ func (a *acs) stalled(counter uint16, now time.Time) bool {
 func (a *acs) keepRestoredStall(counter uint16) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.plc.watchdogStall <= 0 || a.wdMoved || !a.wdRestored {
+	if a.wdMoved || !a.wdRestored {
 		return false
 	}
 	if a.wdHave && a.wdLast != counter {

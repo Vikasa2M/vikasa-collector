@@ -42,9 +42,9 @@ import (
 // that starts at %R101 does not include %R90–%R94.
 //
 // A stall restored from the previous process stays until this process sees
-// the counter change, or until watchdog_stall is 0. The first sample after
-// a restart is not evidence the controller resumed scanning. Only bit 0 of
-// each cabinet word is the input. A word inside the span is read even when
+// the counter change, including when watchdog_stall is 0. The first sample
+// after a restart is not evidence the controller resumed scanning. Only bit
+// 0 of each cabinet word is the input. A word inside the span is read even when
 // no gate names it, including a username word on a program that places one
 // there. Lane, TSC, and sign symbols are not gates. DCW addresses are never written.
 func RegisterTo(r *adapter.Registry) {

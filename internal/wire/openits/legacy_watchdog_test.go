@@ -89,12 +89,12 @@ func TestLegacyTypelessStallTakesItsTypeFromTheLiveObservation(t *testing.T) {
 	requireFirstObserved(t, wire.GetFirstObserved(), seen, "legacy progress clear")
 }
 
-// TestLegacyTypelessStallOmittedByDisabledInferenceDeclinesOnTheWire is the
-// compatibility limitation. watchdog_stall is 0, so the adapter does not
-// report plc/not-scanning. That omitting snapshot is the first one applied,
-// and the domain clear keeps the seeded zero type and empty gate id.
-// The wire emitter declines it. This is not a published clear.
-func TestLegacyTypelessStallOmittedByDisabledInferenceDeclinesOnTheWire(t *testing.T) {
+// TestLegacyTypelessStallHeldByDisabledInferenceClearsClassified restores a
+// legacy, typeless stall with watchdog_stall at 0. The adapter keeps
+// reporting it while the counter is unchanged, so the live observation
+// supplies the type, and the clear on counter progress is classified and
+// encodes as the controller leaf.
+func TestLegacyTypelessStallHeldByDisabledInferenceClearsClassified(t *testing.T) {
 	seen := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)
 	eng := synth.NewEngine(synth.NewFaultDiffer()).HoldUntilSeeded()
 	fs := decodeLegacy(t, eng, legacyWatchdogJSON(t, seen))
@@ -102,24 +102,27 @@ func TestLegacyTypelessStallOmittedByDisabledInferenceDeclinesOnTheWire(t *testi
 
 	plc := cameleon.NewScriptedPLC(4, 0, seen)
 	plc.RestoreFaults(fs.Faults)
-	if plc.WatchdogRestored() {
-		t.Fatal("a zero stall window accepted a restored stall")
+	if !plc.WatchdogRestored() {
+		t.Fatal("a zero stall window dropped a restored stall")
 	}
+	if evs := eng.Apply(readScripted(t, plc)); len(evs) != 0 {
+		t.Fatalf("disabled inference, unchanged counter = %v, want the stall held", evs)
+	}
+	plc.SetClock(seen.Add(time.Second))
+	plc.SetCounter(5)
 	evs := eng.Apply(readScripted(t, plc))
 	if len(evs) != 1 {
-		t.Fatalf("disabled inference = %v, want one domain clear", evs)
+		t.Fatalf("counter progress = %v, want one clear", evs)
 	}
 	fc, ok := evs[0].(model.FaultCleared)
-	if !ok || fc.FaultID != watchdogFaultID || fc.Type != 0 || fc.GateID != "" || !fc.FirstObserved.Equal(seen) {
-		t.Fatalf("clear invented a classification: %#v", evs[0])
+	if !ok || fc.FaultID != watchdogFaultID || fc.Type != model.FaultTypePLCNotScanning || fc.GateID != "" || !fc.FirstObserved.Equal(seen) {
+		t.Fatalf("clear = %#v", evs[0])
 	}
-	enc, ok, err := New("cabinet-poller-1", "legacy-b").Encode(fc)
-	if err != nil {
-		t.Fatal(err)
+	wire := decodeWatchdogCleared(t, New("cabinet-poller-1", "legacy-b"), fc)
+	if wire.GetKind() != watchdogControllerKind || wire.GetComponent() != nil {
+		t.Fatalf("wire clear = kind %q component %v", wire.GetKind(), wire.GetComponent())
 	}
-	if ok || enc != nil {
-		t.Fatalf("typeless clear was encoded: ok=%v", ok)
-	}
+	requireFirstObserved(t, wire.GetFirstObserved(), seen, "disabled-inference progress clear")
 }
 
 func readScripted(t *testing.T, plc *cameleon.ScriptedPLC) *model.Snapshot {
