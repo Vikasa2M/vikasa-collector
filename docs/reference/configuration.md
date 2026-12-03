@@ -109,10 +109,10 @@ start jitter.
 | `log_ship_level` | `debug` \| `info` \| `warn` \| `error` | No | `warn` | The lowest level of the collector's own log records that are also published as `openits-collector.instance.log.v1` ([ADR 0019](../adr/0019-collector-self-health.md)). At most 20 per `heartbeat_interval`; the excess is counted as `logs_suppressed` on the heartbeat. Independent of `-log-level`, which governs only the local log. Any other value fails boot. |
 | `devices` | list of objects | Yes | — | At least one device. |
 | `devices.id` | string | Yes | — | Non-empty, unique across devices, and only letters, digits, `-` and `_` (`[a-zA-Z0-9_-]+`), whatever the subject template. It is the last segment of every `ce-source` URN, so a `:` would add a segment and a `.` would split a subject; both fail boot. |
-| `devices.vendor` | string | Yes | — | With `device_kind`, must name a registered adapter: registry key `"<vendor>-<device_kind>"`. This build registers `ntcip-asc` and `ntcip-dms`. |
+| `devices.vendor` | string | Yes | — | With `device_kind`, must name a registered adapter: registry key `"<vendor>-<device_kind>"`. This build registers `ntcip-asc`, `ntcip-dms`, and `cameleon-acs`. |
 | `devices.device_kind` | string | Yes | — | Validated together with `vendor`, above. |
 | `devices.poll_interval` | duration | No | `5s` | Must not be negative. Zero (or omitted) means `5s`, not "as fast as possible". |
-| `devices.connection` | map | Yes (shape is adapter-defined) | — | Opaque to the core: the selected adapter parses and validates it when it is built. Adapters reject unknown keys and wrong-typed values. For `ntcip` it is one `snmp:` block with `address` (required, `host:port`), `community` (default `public`) and `version` (`v1`/`1` or `v2c`/`2c`; default `v2c`) — all strings, so quote a numeric value: `community: "1234"`. |
+| `devices.connection` | map | Yes (shape is adapter-defined) | — | Opaque to the core: the selected adapter parses and validates it when it is built. Adapters reject unknown keys and wrong-typed values. For `ntcip` it is one `snmp:` block with `address` (required, `host:port`), `community` (default `public`) and `version` (`v1`/`1` or `v2c`/`2c`; default `v2c`) — all strings, so quote a numeric value: `community: "1234"`. For `cameleon` / `acs`, the block is `srtp.address` (required `host:port` via `net.SplitHostPort`, non-empty host, no whitespace, port 1..65535; the example uses `203.0.113.10:18245`), optional `srtp.timeout`, `dsw.start` (1..65535) and `dsw.length` (1..512, with `start+length-1` ≤ 65535), `gates` (each `id`, `dsw` inside that block, and `kind` of `warning`, `barrier`, `gate`, or `unknown`; `gate` and `unknown` both mean kind unknown), an optional `cabinet` with `lf_fault`, `sp_fault`, `door`, and `gate_estop` (only bit 0 of each word), and an optional `plc` block: `cabinet_id` (1..63), `program_crc` and `config_crc` (32-bit hex strings), `watchdog_stall` (duration), and `fault_bit` (boolean, default `false`; `true` raises `plc/fault` from `%R90` bit 10). The parser defaults `watchdog_stall` to `15s` whether or not the `plc` block is present; `0s` disables the stall inference and leaves the other PLC status bits in place. `plc/not-scanning` also needs two consecutive unchanged counter samples, each less than 16s after the one before. The stall window is compared on the monotonic clock; `ce-time` and `occurred_at` stay UTC. `plc/not-scanning` is a controller condition, not a communication fault. PLC status is processed when the span covers all of `%R90`–`%R94`; omitting `plc` does not disable that. A `plc` block requires those words inside `dsw`. A restored stall stays until the counter changes, including with `watchdog_stall: 0s`. The first sample after a restart does not clear it. `dsw` is the operator's contiguous span: a word inside that span is read, including a username word when the span covers it. A real deployment lists every gate and cabinet word of that cabinet in its own config file, taking each device's word address from the PLC's device list; the shipped `collector.yaml` example shows two gates only. |
 
 ## Notes on non-obvious fields
 
@@ -164,6 +164,52 @@ default template and tenant `us-ga`/`metro`/`d01`, `OPENITS-US-GA-METRO-D01`
 capturing `openits.us-ga.metro.d01.>` and
 `OPENITS-COLLECTOR-US-GA-METRO-D01` capturing
 `openits-collector.us-ga.metro.d01.>`. The names are logged at boot.
+
+### `cameleon-acs` connection
+
+Each ACS device needs its own `connection` block. The adapter reads that
+device's `dsw` span and decodes the gates listed for it. It does not infer
+a gate from a neighboring word, and it does not treat lane, TSC, or sign
+objects as gates. `kind: gate` and `kind: unknown` are both kind unknown;
+a layout does not have to guess warning or barrier. A program export that
+agrees with a layout is not fleet-wide hardware validation, and these
+synthetic layouts do not validate packed status bits on every PLC program.
+
+PLC status processing follows the span. It runs when `%R90`–`%R94` all sit
+inside `dsw`. Omitting `connection.plc` does not disable it. The config
+parser defaults `watchdog_stall` to `15s`. `watchdog_stall: 0s` disables
+only the stall inference; the other status bits are still decoded.
+
+`%R90` is decoded from Table 4 ("PLC Device Status Word 0") of the
+Cameleon-PLC Interface Programming Guide v1.4: bits 1–6 are the cabinet ID,
+bit 7 is cabinet ID changed, bit 10 is PLC fault, and bits 11–15 are the
+watchdog counter. Bits 0 (redundancy), 8 (local HMI login) and 9 (MCU
+Auto/Manual) are not read. `plc/fault` is raised only with
+`fault_bit: true`: every `%R90` sample recorded in the lab so far has bit 10
+set, and the guide's text elsewhere places the watchdog counter in bits
+10–15, so bit 10 is not yet a trusted fault signal.
+
+The watchdog counter is `%R90` bits 11–15. The
+guide has the PLC increment it every ½ second, not every scan, so a
+scanning PLC wraps the five-bit field every 16s. The same section of the
+guide places the counter in bits 10–15, which would wrap the field read
+here every 32s. A repeated value is evidence of a stall only when the two
+samples are less than 16s apart, which holds under either reading.
+`plc/not-scanning` is raised after two consecutive such repeats, once
+`watchdog_stall` has passed since the counter last changed. A
+`poll_interval` of 16s or more therefore never raises it.
+`cabinet_id`, `program_crc`, and `config_crc` are compared only when those
+keys are present. A gate-only span that starts at `%R101` does not include
+`%R90`–`%R94`.
+
+A `plc/not-scanning` fault restored from the previous process stays until
+this process sees the watchdog counter change. The first sample after a
+restart is not evidence that the controller resumed scanning. Setting
+`watchdog_stall` to `0s` stops new stall inferences; that is a
+configuration change, not an observed recovery, so a restored stall is
+still held until the counter changes. Gate readings and other faults in the
+same poll are still published. The stall window itself is not stored
+across restarts, and it is not measured from `ce-time` or `occurred_at`.
 
 ### `devices.vendor` / `devices.device_kind`
 
