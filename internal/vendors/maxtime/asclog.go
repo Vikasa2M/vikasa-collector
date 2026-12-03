@@ -85,6 +85,10 @@ type ascWithLog struct {
 
 var _ adapter.EventReader = (*ascWithLog)(nil)
 
+// app.Run seeds restored faults through RestoreFaults, found by assertion;
+// the embedded asc's method must stay promoted.
+var _ interface{ RestoreFaults([]model.Fault) } = (*ascWithLog)(nil)
+
 func (a *ascWithLog) Descriptor() adapter.Descriptor {
 	d := a.asc.Descriptor()
 	d.Caps |= adapter.CapEvents

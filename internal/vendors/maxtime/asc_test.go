@@ -270,6 +270,53 @@ func TestDetectorAlarmsGoingUnansweredIsFaultSetFacetError(t *testing.T) {
 	}
 }
 
+// After a restart perDetector is back to false. The restored
+// detector-3-fault says this controller answers DtAlrms, so a first poll
+// without it, summary bit set, fails the fault set rather than publish the
+// summary fault that would clear detector-3-fault downstream.
+func TestRestoredDetectorFaultHoldsPerDetector(t *testing.T) {
+	o := healthy()
+	o[mibShortAlarms] = rows{"1": "32"}
+	delete(o, mibDetectorAlarms)
+	s := &httpapitest.Static{}
+	s.Set(batchKey, 200, answer(t, o))
+	a := newASC(s)
+	a.RestoreFaults([]model.Fault{{ID: "detector-3-fault"}})
+	snap, err := a.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Facet(model.KindFaultSet); ok {
+		t.Error("fault set published with the summary fault over a restored detector-3-fault")
+	}
+	if len(snap.Errors) != 1 || snap.Errors[0].Kind != model.KindFaultSet {
+		t.Errorf("errors = %+v, want one fault-set FacetError", snap.Errors)
+	}
+}
+
+// Other restored faults, and the summary fault itself, say nothing about
+// DtAlrms: the summary bit still raises detector-fault once.
+func TestRestoredOtherFaultsLeaveSummaryFallback(t *testing.T) {
+	o := healthy()
+	o[mibShortAlarms] = rows{"1": "32"}
+	delete(o, mibDetectorAlarms)
+	s := &httpapitest.Static{}
+	s.Set(batchKey, 200, answer(t, o))
+	a := newASC(s)
+	a.RestoreFaults([]model.Fault{{ID: "detector-fault"}, {ID: "coord-alarm"}, {ID: "detector-x-fault"}, {ID: "detector--fault"}})
+	snap, err := a.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := snap.Facet(model.KindFaultSet)
+	if !ok {
+		t.Fatalf("fault set failed: %+v", snap.Errors)
+	}
+	if fs := f.(model.FaultSet); len(fs.Faults) != 1 || fs.Faults[0].ID != "detector-fault" {
+		t.Errorf("faults = %+v, want the summary detector-fault once", fs.Faults)
+	}
+}
+
 func TestFacetsFailIndependently(t *testing.T) {
 	o := healthy()
 	delete(o, mibAlarms2)

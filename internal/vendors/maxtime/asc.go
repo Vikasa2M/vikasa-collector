@@ -95,6 +95,42 @@ func (a *asc) Read(ctx context.Context) (*model.Snapshot, error) {
 	return snap, nil
 }
 
+// RestoreFaults tells a new process which faults were already standing
+// (app.Run's seed hook). perDetector lives in memory, so after a restart it
+// would be false until DtAlrms answers again; a first poll that omitted
+// DtAlrms with the summary bit set would then publish detector-fault and
+// clear the restored detector-N-fault downstream. A restored per-detector
+// fault is evidence this controller answers DtAlrms, so it sets the flag
+// and that poll fails the fault set instead, as it would have without the
+// restart.
+func (a *asc) RestoreFaults(faults []model.Fault) {
+	for _, f := range faults {
+		if isPerDetectorFault(f.ID) {
+			a.perDetector.Store(true)
+			return
+		}
+	}
+}
+
+// isPerDetectorFault reports whether id is a detector-N-fault readFaultSet
+// raises from DtAlrms, N a detector number.
+func isPerDetectorFault(id string) bool {
+	n, ok := strings.CutPrefix(id, "detector-")
+	if !ok {
+		return false
+	}
+	n, ok = strings.CutSuffix(n, "-fault")
+	if !ok || n == "" {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // --- signal status -------------------------------------------------------
 
 // unitFlashStatus (NTCIP 1202 §2.4.6): what put the cabinet in flash, or
