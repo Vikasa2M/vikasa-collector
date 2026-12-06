@@ -136,12 +136,13 @@ var unmapped = map[string]unmappedReason{
 	"openits.ramp-metering.queue-override-cleared.v1":   serviceNotModeled,
 	"openits.ramp-metering.release-rate-changed.v1":     serviceNotModeled,
 	// reversible-lane
-	"openits.reversible-lane.fault-cleared.v1":         serviceNotModeled,
-	"openits.reversible-lane.fault-raised.v1":          serviceNotModeled,
-	"openits.reversible-lane.gate-status-changed.v1":   serviceNotModeled,
 	"openits.reversible-lane.lane-state-changed.v1":    serviceNotModeled,
 	"openits.reversible-lane.lcs-conflict-detected.v1": serviceNotModeled,
-	"openits.reversible-lane.transition-timeout.v1":    serviceNotModeled,
+	// The model declares this event. The ACS path reads gate status and
+	// gate faults, not lane-use signal-head changes, so there is no
+	// reading to encode.
+	"openits.reversible-lane.lcs-indication-changed.v1": serviceNotModeled,
+	"openits.reversible-lane.transition-timeout.v1":     serviceNotModeled,
 	// rsu
 	"openits.rsu.fault-cleared.v1":                   serviceNotModeled,
 	"openits.rsu.fault-raised.v1":                    serviceNotModeled,
@@ -171,14 +172,7 @@ var unmapped = map[string]unmappedReason{
 	"openits.zone-occupancy.zone-occupancy-changed.v1": owedNeedsADeviceFact,
 	// signal-control
 	"openits.signal-control.controller-fault-event.v1":      signalControlNotAssessed,
-	"openits.signal-control.coordination-change.v1":         signalControlNotAssessed,
-	"openits.signal-control.detector-transition.v1":         signalControlNotAssessed,
-	"openits.signal-control.overlap-change.v1":              signalControlNotAssessed,
-	"openits.signal-control.pedestrian-event.v1":            signalControlNotAssessed,
-	"openits.signal-control.phase-state-change.v1":          signalControlNotAssessed,
-	"openits.signal-control.preemption-event.v1":            signalControlNotAssessed,
 	"openits.signal-control.tsam-mode-changed.v1":           signalControlNotAssessed,
 	"openits.signal-control.tsam-recommendation-applied.v1": signalControlNotAssessed,
 	"openits.signal-control.tsp-event.v1":                   signalControlNotAssessed,
-	"openits.signal-control.unmapped-event.v1":              signalControlNotAssessed,
 }

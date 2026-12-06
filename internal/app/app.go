@@ -209,6 +209,7 @@ func Run(ctx context.Context, cfg *config.Config, reg *adapter.Registry, opts Op
 		synth.NewZoneIncidentDiffer(),
 		synth.NewZoneIntervalDiffer(),
 		synth.NewCCTVDiffer(),
+		synth.NewGateDiffer(),
 	)
 	engine.WithRejectHook(func(deviceID string, kind model.Kind, got string) {
 		counters.FacetsRejected.Add(1)
@@ -225,6 +226,13 @@ func Run(ctx context.Context, cfg *config.Config, reg *adapter.Registry, opts Op
 	// before this boot — otherwise every restart re-raises every standing
 	// fault and loses whatever changed while it was down.
 	engine.HoldUntilSeeded()
+	// Restored faults are handed to an adapter that asks for them. The ACS
+	// reader uses that to keep a standing watchdog stall; other adapters ignore it.
+	byID := make(map[string]adapter.StateReader, len(cfg.Devices))
+	for i, d := range cfg.Devices {
+		byID[d.ID] = readers[i]
+	}
+	engine.WithSeedHook(restoreFaults(byID))
 	state := durable.Start(ctx, pub.JetStream(), engine, cfg.DeviceIDs(), log)
 
 	var wg sync.WaitGroup
@@ -235,6 +243,14 @@ func Run(ctx context.Context, cfg *config.Config, reg *adapter.Registry, opts Op
 			Counters: counters, Devices: devices, Log: log, Liveness: live,
 		})
 		wg.Go(func() { r.Run(ctx) })
+		// A device whose adapter reads its event log gets a second loop for
+		// it (ADR 0025), resuming from the cursor durable state stored.
+		if er, ok := readers[i].(adapter.EventReader); ok && er.Descriptor().Caps.Has(adapter.CapEvents) {
+			e := runner.NewEvents(er, runner.EventConfig{
+				DeviceID: d.ID, Store: state, Out: sink, Counters: counters, Log: log,
+			})
+			wg.Go(func() { e.Run(ctx) })
+		}
 	}
 	if opts.Notify != nil {
 		wg.Go(func() { notifyReady(ctx, log, opts.Notify, devices) })
@@ -298,6 +314,29 @@ func catalogEmitter(modelVersion, collectorID, epoch string) (wire.Emitter, erro
 // buildReaders builds one StateReader per device, in config order. On any
 // failure it closes what it already built, so the caller owns either every
 // reader or none.
+// faultRestorer is the optional adapter surface for faults that were
+// standing before this process. Adapters that do not implement it keep
+// the ordinary first-observation rules.
+type faultRestorer interface {
+	RestoreFaults([]model.Fault)
+}
+
+func restoreFaults(readers map[string]adapter.StateReader) func(string, []model.Facet) {
+	return func(id string, facets []model.Facet) {
+		r, ok := readers[id].(faultRestorer)
+		if !ok {
+			return
+		}
+		var faults []model.Fault
+		for _, f := range facets {
+			if fs, ok := f.(model.FaultSet); ok {
+				faults = append(faults, fs.Faults...)
+			}
+		}
+		r.RestoreFaults(faults)
+	}
+}
+
 func buildReaders(log *slog.Logger, devices []config.Device, reg *adapter.Registry) ([]adapter.StateReader, error) {
 	readers := make([]adapter.StateReader, 0, len(devices))
 	for _, d := range devices {
@@ -311,6 +350,13 @@ func buildReaders(log *slog.Logger, devices []config.Device, reg *adapter.Regist
 			_ = a.Close()
 			closeAll(log, readers)
 			return nil, fmt.Errorf("device %s: adapter %s lacks CapState", d.ID, a.Descriptor().Key())
+		}
+		if a.Descriptor().Caps.Has(adapter.CapEvents) {
+			if _, ok := a.(adapter.EventReader); !ok {
+				_ = a.Close()
+				closeAll(log, readers)
+				return nil, fmt.Errorf("device %s: adapter %s declares CapEvents but is not an EventReader", d.ID, a.Descriptor().Key())
+			}
 		}
 		readers = append(readers, sr)
 	}
